@@ -253,3 +253,41 @@ class TestPdf:
         xlsx = make_xlsx(["Name"], [["Acme"]])
         _plan, result = run(tpl, xlsx, "{{ name }}", tmp_path / "out", fmt="both")
         assert len(result.written) == 1 and len(result.pdf_written) == 1
+
+
+class TestNoPartialFiles:
+    def test_a_failed_render_leaves_nothing_behind(self, make_docx, make_xlsx, tmp_path):
+        # A half-written .docx in the output folder looks finished, and someone
+        # will eventually email it to a client. There must be no trace.
+        tpl = make_docx(["{{ 1 / qty }}"])
+        xlsx = make_xlsx(["Name", "Qty"], [["Good", 1], ["Bad", 0]])
+        out = tmp_path / "out"
+        _plan, result = run(tpl, xlsx, "{{ name }}", out)
+        assert len(result.failed) == 1
+        assert (out / "Good.docx").exists()
+        assert not (out / "Bad.docx").exists()
+        assert sorted(p.name for p in out.iterdir()) == ["Good.docx"]
+
+    def test_no_scratch_or_temp_files_survive(self, make_docx, make_xlsx, tmp_path):
+        tpl = make_docx(["Hi {{ name }}"])
+        xlsx = make_xlsx(["Name"], [["A"], ["B"]])
+        out = tmp_path / "out"
+        run(tpl, xlsx, "{{ name }}", out)
+        assert all(not p.name.endswith(".tmp") for p in out.iterdir())
+        assert sorted(p.name for p in out.iterdir()) == ["A.docx", "B.docx"]
+
+    def test_pdf_failure_leaves_no_orphan_docx(self, make_docx, make_xlsx, tmp_path,
+                                               monkeypatch):
+        pytest.importorskip("dxpdf")
+        tpl = make_docx(["Hi {{ name }}"])
+        xlsx = make_xlsx(["Name"], [["A"]])
+        out = tmp_path / "out"
+
+        def boom(_src, _dst):
+            raise RenderError("simulated conversion failure")
+
+        monkeypatch.setattr(render, "_convert_to_pdf", boom)
+        _plan, result = run(tpl, xlsx, "{{ name }}", out, fmt="both")
+        assert len(result.failed) == 1
+        # The .docx rendered fine but the PDF did not, so neither is published.
+        assert list(out.iterdir()) == []

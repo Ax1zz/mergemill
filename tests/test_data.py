@@ -119,7 +119,7 @@ class TestLoadExcel:
 
     def test_values_are_stripped(self, make_xlsx):
         path = make_xlsx(["A"], [["  padded  "]])
-        assert data.load(make_xlsx(["A"], [["  padded  "]])).rows[0]["a"] == "padded"
+        assert data.load(path).rows[0]["a"] == "padded"
 
 
 class TestLoadCsv:

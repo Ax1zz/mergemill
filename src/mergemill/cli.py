@@ -19,9 +19,6 @@ from .errors import MergemillError
 from .jinjaenv import build_environment
 from .naming import suggest_unique_pattern
 
-DEFAULT_NAME_PATTERN = "{{ row_index }}"
-
-
 def _printer(args):
     use_colour = None
     if getattr(args, "no_color", False):
@@ -29,14 +26,14 @@ def _printer(args):
     return report.Printer(use_colour=use_colour)
 
 
-def _load_inputs(args, printer):
+def _load_inputs(args):
     dataset = data.load(args.data, sheet=getattr(args, "sheet", None),
                         delimiter=getattr(args, "delimiter", None))
     info = template_mod.inspect(args.template)
     return dataset, info
 
 
-def _resolve_pattern(args, dataset, printer):
+def _resolve_pattern(args, dataset):
     """Use the user's --name, or suggest one and say so out loud."""
     if getattr(args, "name", None):
         return args.name, False
@@ -114,8 +111,8 @@ def cmd_inspect(args):
 
 def cmd_check(args):
     printer = _printer(args)
-    dataset, info = _load_inputs(args, printer)
-    pattern, suggested = _resolve_pattern(args, dataset, printer)
+    dataset, info = _load_inputs(args)
+    pattern, suggested = _resolve_pattern(args, dataset)
     env = build_environment(date_format=args.date_format)
 
     result = preflight.run(
@@ -152,8 +149,8 @@ def cmd_check(args):
 
 def cmd_run(args):
     printer = _printer(args)
-    dataset, info = _load_inputs(args, printer)
-    pattern, suggested = _resolve_pattern(args, dataset, printer)
+    dataset, info = _load_inputs(args)
+    pattern, suggested = _resolve_pattern(args, dataset)
     env = build_environment(date_format=args.date_format)
 
     _describe_inputs(printer, dataset, info, pattern, suggested, args.out)

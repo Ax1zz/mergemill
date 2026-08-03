@@ -16,6 +16,7 @@ import difflib
 import os
 
 from . import naming
+from .context import RESERVED_CONTEXT, build_contexts, shadowed_columns
 from .data import group_rows
 from .jinjaenv import build_environment, build_name_environment
 from .template import describe_syntax_error
@@ -25,23 +26,6 @@ WARNING = "warning"
 INFO = "info"
 
 _SEVERITY_RANK = {INFO: 0, WARNING: 1, ERROR: 2}
-
-#: Names available in every row context that do not come from the spreadsheet.
-RESERVED_CONTEXT = frozenset(
-    [
-        "row_number",
-        "row_index",
-        "total_rows",
-        "rows",
-        "group_value",
-        "group_count",
-        "source_file",
-        "sheet_name",
-        "generated_at",
-        "generated_on",
-        "today",
-    ]
-)
 
 #: How many offending items to list before summarising the rest.
 MAX_ITEMS_SHOWN = 8
@@ -343,57 +327,6 @@ def _check_group_by(dataset, group_by, findings):
     return groups
 
 
-def _builtin_context(dataset):
-    """Values every document can use regardless of what is in the spreadsheet."""
-    now = datetime.datetime.now()
-    return {
-        "generated_on": now.date(),
-        "generated_at": now,
-        "today": now.date(),
-        "source_file": os.path.basename(dataset.source),
-        "sheet_name": dataset.sheet or "",
-    }
-
-
-def _build_contexts(dataset, groups, group_by, extra=None):
-    """Produce (context, source_row_numbers) pairs for every document."""
-    contexts = []
-    extra = extra or {}
-    builtins = _builtin_context(dataset)
-    if groups is None:
-        total = len(dataset.rows)
-        for index, (row, number) in enumerate(zip(dataset.rows, dataset.row_numbers)):
-            context = dict(builtins)
-            context.update(row)
-            context.update(
-                {
-                    "row_number": number,
-                    "row_index": index + 1,
-                    "total_rows": total,
-                }
-            )
-            context.update(extra)
-            contexts.append((context, [number]))
-    else:
-        total = len(groups)
-        for index, (value, rows, numbers) in enumerate(groups):
-            # Shared fields come from the first row so {{ client_name }} still works.
-            context = dict(builtins)
-            context.update(rows[0])
-            context.update(
-                {
-                    "rows": rows,
-                    "group_value": value,
-                    "group_count": len(rows),
-                    "row_number": numbers[0],
-                    "row_index": index + 1,
-                    "total_rows": total,
-                }
-            )
-            context.update(extra)
-            contexts.append((context, numbers))
-    return contexts
-
 
 def _check_names(contexts, pattern, jinja_env, extension, findings):
     """Resolve every output name and report unresolvable, illegal or clashing ones."""
@@ -482,13 +415,18 @@ def _check_names(contexts, pattern, jinja_env, extension, findings):
     return names
 
 
-def _check_output_dir(output_dir, names, findings, overwrite=False):
+def _check_output_dir(output_dir, names, findings, overwrite=False,
+                      extension=".docx"):
     if not output_dir or overwrite:
         return
     if not os.path.isdir(output_dir):
         return
     existing = set(os.listdir(output_dir))
-    clashes = sorted(set(n for n in names if n and n in existing))
+    # With --format pdf the file that actually lands is the .pdf, not the .docx.
+    targets = [
+        os.path.splitext(n)[0] + extension for n in names if n
+    ]
+    clashes = sorted(set(n for n in targets if n in existing))
     if clashes:
         findings.append(
             Finding(
@@ -526,8 +464,25 @@ def run(dataset, template, name_pattern, output_dir=None, group_by=None,
     if not dataset.rows:
         return PreflightResult(findings, [], 0)
 
-    contexts = _build_contexts(dataset, groups, group_by)
+    shadowed = shadowed_columns(dataset, group_by)
+    if shadowed:
+        findings.append(
+            Finding(
+                "W107",
+                WARNING,
+                "{0} column{1} shadowed by a built-in name".format(
+                    len(shadowed), "" if len(shadowed) == 1 else "s"),
+                detail=(
+                    "mergemill provides these names itself, so the spreadsheet "
+                    "values are unreachable from the template."
+                ),
+                hint="Rename the column in your spreadsheet to use its values.",
+                items=["{0!r} (key: {1})".format(c.original, c.key) for c in shadowed],
+            )
+        )
+
+    contexts = build_contexts(dataset, groups, group_by)
     names = _check_names(contexts, name_pattern, names_env, extension, findings)
-    _check_output_dir(output_dir, names, findings, overwrite)
+    _check_output_dir(output_dir, names, findings, overwrite, extension)
 
     return PreflightResult(findings, names, len(contexts))

@@ -154,7 +154,8 @@ def _wrap(text, width):
 
 def progress_bar(done, total, printer, width=28):
     """In-place progress indicator; silent when not attached to a terminal."""
-    if not printer.use_colour or total == 0:
+    stream = printer.stream
+    if total == 0 or not (hasattr(stream, "isatty") and stream.isatty()):
         return
     filled = int(width * done / total)
     bar = "█" * filled + "░" * (width - filled)

@@ -64,6 +64,8 @@ overwrote each other, a blank cell that printed `None` into a contract.
 | W103 | warning | Template contains no placeholders at all |
 | W104 | warning | Output directory already contains files that will be overwritten |
 | W105 | warning | Group produces a single row — `--group-by` may be unnecessary |
+| W106 | warning | Filename needed automatic fixing (illegal characters, length) |
+| W107 | warning | A data column is shadowed by a built-in name and is unreachable |
 
 Exit codes: `0` clean, `1` warnings only (with `--strict`, warnings become errors), `2` errors.
 
@@ -98,6 +100,7 @@ Deliberately excluded so the tool does one thing well:
 
 ```
 data.py       load xlsx/csv -> Dataset(columns, rows) with normalised unicode-safe keys
+context.py    build the per-document context; shared so preflight and run cannot diverge
 template.py   inspect .docx -> placeholders, raw tags, syntax errors (no rendering)
 naming.py     render filename pattern -> sanitise for Win/macOS -> detect collisions
 preflight.py  pure functions: (Dataset, TemplateInfo, Options) -> [Finding]
@@ -116,5 +119,7 @@ touching the filesystem.
 - Python 3.9+; runtime dependencies limited to `docxtpl` and `openpyxl` (PDF is an optional extra)
 - No network access at runtime, ever. Documents may contain confidential data.
 - A failing row must not abort the batch; failures are collected and reported, exit code non-zero
+- Documents are built in a scratch directory and moved into place only when complete, so a
+  failure never leaves a half-written file that looks finished
 - Deterministic output ordering for reproducible runs
 - The web UI binds to `127.0.0.1` only and never uploads anything

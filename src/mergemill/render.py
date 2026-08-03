@@ -9,10 +9,12 @@ leaving the user to guess which rows were written is the wrong behaviour.
 import datetime
 import json
 import os
+import shutil
+import tempfile
 
 from .errors import PdfUnavailableError, RenderError
 from .jinjaenv import build_environment, build_name_environment
-from .preflight import _build_contexts  # shared so preflight and run cannot diverge
+from .context import build_contexts
 from .data import group_rows
 from . import naming
 
@@ -102,7 +104,7 @@ def build_plan(dataset, template_path, name_pattern, output_dir, group_by=None,
     names_env = name_env or build_name_environment()
     extension = ".docx"
     groups = group_rows(dataset, group_by) if group_by else None
-    contexts = _build_contexts(dataset, groups, group_by)
+    contexts = build_contexts(dataset, groups, group_by)
 
     predicate = compile_filter(row_filter, env)
     if predicate is not None:
@@ -185,49 +187,58 @@ def execute(plan, jinja_env=None, progress=None):
         )
 
     total = len(plan.items)
-    for done, item in enumerate(plan.items, start=1):
-        if item.skipped:
-            result.skipped.append(item)
+    # Every document is built in a scratch directory and only moved into the
+    # output folder once it is complete. A render or PDF failure therefore
+    # leaves nothing behind: a half-written .docx sitting in the output folder
+    # looks finished, and someone will eventually email it to a client.
+    scratch = tempfile.mkdtemp(prefix="mergemill-")
+    try:
+        for done, item in enumerate(plan.items, start=1):
+            if item.skipped:
+                result.skipped.append(item)
+                if progress:
+                    progress(done, total, item)
+                continue
+
+            docx_target = os.path.join(plan.output_dir, item.filename)
+            pdf_target = os.path.splitext(docx_target)[0] + ".pdf"
+            # Keep the .docx suffix on the scratch file: the PDF backend
+            # dispatches on extension.
+            scratch_docx = os.path.join(scratch, "current.docx")
+            scratch_pdf = os.path.join(scratch, "current.pdf")
+
+            try:
+                # A fresh DocxTemplate per document: docxtpl mutates internal
+                # state while rendering, so reusing one corrupts later output.
+                document = DocxTemplate(plan.template_path)
+                document.render(item.context, env)
+                document.save(scratch_docx)
+
+                if want_pdf:
+                    _convert_to_pdf(scratch_docx, scratch_pdf)
+
+                # Only now, with everything built successfully, publish.
+                if keep_docx:
+                    shutil.move(scratch_docx, docx_target)
+                    result.written.append(docx_target)
+                if want_pdf:
+                    shutil.move(scratch_pdf, pdf_target)
+                    result.pdf_written.append(pdf_target)
+            except PdfUnavailableError:
+                raise
+            except Exception as exc:
+                result.failed.append((item, str(exc)))
+            finally:
+                for path in (scratch_docx, scratch_pdf):
+                    if os.path.exists(path):
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
             if progress:
                 progress(done, total, item)
-            continue
-
-        docx_path = os.path.join(plan.output_dir, item.filename)
-        pdf_path = os.path.splitext(docx_path)[0] + ".pdf"
-        temp_path = docx_path if keep_docx else docx_path + ".tmp"
-
-        try:
-            # A fresh DocxTemplate per document: docxtpl mutates internal state
-            # during render, so reusing one instance corrupts later documents.
-            document = DocxTemplate(plan.template_path)
-            document.render(item.context, env)
-            document.save(temp_path)
-
-            if want_pdf:
-                _convert_to_pdf(temp_path, pdf_path)
-                result.pdf_written.append(pdf_path)
-                if not keep_docx:
-                    try:
-                        os.remove(temp_path)
-                    except OSError:
-                        pass
-            if keep_docx:
-                result.written.append(docx_path)
-            elif not want_pdf:  # pragma: no cover - defensive
-                result.written.append(docx_path)
-        except PdfUnavailableError:
-            raise
-        except Exception as exc:
-            result.failed.append((item, str(exc)))
-            # Remove a half-written file so the output folder stays trustworthy.
-            for path in (temp_path if not keep_docx else None,):
-                if path and os.path.exists(path):
-                    try:
-                        os.remove(path)
-                    except OSError:
-                        pass
-        if progress:
-            progress(done, total, item)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
     result.duration = (datetime.datetime.now() - started).total_seconds()
     return result

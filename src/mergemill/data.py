@@ -113,8 +113,6 @@ class Dataset(object):
                 return column.original
         return key
 
-    def column_values(self, key):
-        return [row.get(key) for row in self.rows]
 
 
 def _blank(value):

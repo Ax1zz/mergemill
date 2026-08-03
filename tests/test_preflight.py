@@ -257,3 +257,47 @@ class TestSerialisation:
         xlsx = make_xlsx(["Name"], [["Acme"]])
         payload = check(tpl, xlsx, "{{ name }}").to_dict()
         assert json.loads(json.dumps(payload))["ok"] is False
+
+
+class TestW107ShadowedColumns:
+    def test_column_named_like_a_builtin_is_flagged(self, make_docx, make_xlsx):
+        # A column called "today" would be silently overwritten by the built-in.
+        tpl = make_docx(["{{ name }} {{ today }}"])
+        xlsx = make_xlsx(["Name", "Today"], [["Acme", "ignored"]])
+        finding = find(check(tpl, xlsx, "{{ name }}"), "W107")
+        assert finding is not None
+        assert "Today" in finding.items[0]
+
+    def test_group_only_names_are_free_when_not_grouping(self, make_docx, make_xlsx):
+        tpl = make_docx(["{{ name }}"])
+        xlsx = make_xlsx(["Name", "Rows"], [["Acme", 3]])
+        assert find(check(tpl, xlsx, "{{ name }}"), "W107") is None
+
+    def test_group_only_names_are_shadowed_when_grouping(self, make_docx, make_xlsx):
+        tpl = make_docx(["{{ name }}"])
+        xlsx = make_xlsx(["Name", "Rows"], [["Acme", 3], ["Acme", 4]])
+        finding = find(check(tpl, xlsx, "{{ name }}", group_by="name"), "W107")
+        assert finding is not None
+
+    def test_ordinary_columns_are_not_flagged(self, make_docx, make_xlsx):
+        tpl = make_docx(["{{ name }}"])
+        xlsx = make_xlsx(["Name", "Fee"], [["Acme", 1]])
+        assert find(check(tpl, xlsx, "{{ name }}"), "W107") is None
+
+
+class TestOutputExtensionAwareness:
+    def test_pdf_run_checks_for_existing_pdfs_not_docx(
+            self, make_docx, make_xlsx, tmp_path):
+        tpl = make_docx(["{{ name }}"])
+        xlsx = make_xlsx(["Name"], [["Acme"]])
+        outdir = tmp_path / "out"
+        outdir.mkdir()
+        (outdir / "Acme.docx").write_text("unrelated")
+        # Producing PDFs must not warn about an existing .docx.
+        result = check(tpl, xlsx, "{{ name }}", output_dir=str(outdir),
+                       extension=".pdf")
+        assert "W104" not in codes(result)
+        (outdir / "Acme.pdf").write_text("existing")
+        result = check(tpl, xlsx, "{{ name }}", output_dir=str(outdir),
+                       extension=".pdf")
+        assert "W104" in codes(result)
