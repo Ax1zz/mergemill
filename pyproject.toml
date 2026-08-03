@@ -42,9 +42,9 @@ pdf = ["dxpdf>=0.4"]
 dev = ["pytest>=7", "dxpdf>=0.4"]
 
 [project.urls]
-Homepage = "https://github.com/mergemill/mergemill"
-Source = "https://github.com/mergemill/mergemill"
-Issues = "https://github.com/mergemill/mergemill/issues"
+Homepage = "https://github.com/Ax1zz/mergemill"
+Source = "https://github.com/Ax1zz/mergemill"
+Issues = "https://github.com/Ax1zz/mergemill/issues"
 
 [project.scripts]
 mergemill = "mergemill.cli:main"

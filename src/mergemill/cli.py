@@ -275,7 +275,7 @@ def build_parser():
             "Batch-generate Word and PDF documents from a spreadsheet, with a "
             "preflight check that catches mistakes before you generate them."
         ),
-        epilog="Docs and examples: https://github.com/mergemill/mergemill",
+        epilog="Docs and examples: https://github.com/Ax1zz/mergemill",
     )
     parser.add_argument("--version", action="version",
                         version="mergemill {0}".format(__version__))
